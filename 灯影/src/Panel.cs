@@ -16,7 +16,7 @@ sealed class Controls:Form {
     public Desktop Desk;
     NotifyIcon tray;
     ToolStripMenuItem pause;
-    const int W=448,H=526,Gold=0xffc365,Muted=0xa4aec2,White=0xf4f6fc;
+    const int W=448,H=622,Gold=0xffc365,Muted=0xa4aec2,White=0xf4f6fc;
     const int Row=319;
     int drag=-1,hover=-1,pressed=-1;
     bool hotKey,saved=true,quitting;
@@ -26,12 +26,13 @@ sealed class Controls:Form {
         new Rectangle(281,11,109,42),new Rectangle(396,10,42,42),
         new Rectangle(24,246,182,45),new Rectangle(235,246,189,45),
         new Rectangle(111,Row-19,233,38),new Rectangle(111,Row+28,233,38),new Rectangle(111,Row+75,233,38),
-        new Rectangle(258,466,84,42),new Rectangle(348,466,77,42),new Rectangle(24,64,400,170)};
+        new Rectangle(258,562,84,42),new Rectangle(348,562,77,42),new Rectangle(24,64,400,170),
+        new Rectangle(24,444,400,40),new Rectangle(119,488,305,42)};
     public static readonly uint Reopen=Win.RegisterWindowMessage("Lantern.Pointer.Reopen.20261214");
     public Controls(bool testing) {
         test=testing;pref=new Options();if(!test)pref.Load();
         art=new Painter(pref);
-        dpi=test?1:Win.Scale(Cursor.Position);
+        dpi=test?1:Math.Min(Win.Scale(Cursor.Position),(Screen.FromPoint(Cursor.Position).WorkingArea.Height-12)/(float)H);
         Text="灯影 · 鼠标特效";
         Icon=Icon.ExtractAssociatedIcon(Application.ExecutablePath);
         BackColor=Art.C(0x141824);FormBorderStyle=FormBorderStyle.None;
@@ -48,6 +49,7 @@ sealed class Controls:Form {
         menu.Items.Add(new ToolStripSeparator());
         menu.Items.Add("退出灯影",null,delegate{Quit();});
         tray=new NotifyIcon{Icon=Icon,Text=Text,ContextMenuStrip=menu,Visible=true};
+        Desk.LensFailed+=delegate{tray.ShowBalloonTip(3500,"灯影","无法启用局部放大，请检查当前 Windows 桌面是否支持放大镜。",ToolTipIcon.Warning);};
         tray.MouseClick+=delegate(object sender,MouseEventArgs e){if(e.Button==MouseButtons.Left)OpenPanel();};
         timer.Tick+=delegate{
             double t=clock.Elapsed.TotalSeconds;
@@ -123,7 +125,9 @@ sealed class Controls:Form {
             art.DrawLamp(g,x,96,t,.29f*(float)Math.Cos(t*2.8),0,1.18f,1,0);
             Art.Pointer(g,x,96,1.18f);
         }
-        string hint=!pref.Enabled?"特效已暂停":!pref.Clicks?"移动鼠标，试试油灯的摆动":!test&&!Desk.Working?"点击监听未启动，请重新打开灯影": "在这里试试单击、双击或右键";
+        string hint=!pref.Enabled?"特效已暂停":!test&&(pref.MiddleZoom||pref.Clicks)&&!Desk.Working?"鼠标监听未启动，请重新打开灯影":
+            !test&&Desk.Zoomed?"再次双击滚轮中键退出放大":pref.Clicks?"在这里试试单击、双击或右键":
+            pref.MiddleZoom?"双击滚轮中键试试局部放大":"移动鼠标，试试油灯的摆动";
         LabelAt(g,hint,224,215,13,0xe7ebf7,false,true);
         g.Restore(state);
         LabelAt(g,"摇曳油灯",24,269,15,White,true);Switch(g,163,269,pref.Lamps,hover==2);
@@ -141,6 +145,19 @@ sealed class Controls:Form {
             Art.Box(g,Art.C(0x242a3a),357,y-14,67,28,7);
             LabelAt(g,v+(i==1?" px":"%"),390,y,13,White,false,true);
         }
+        Art.Line(g,Art.C(0x303648),1,24,439,424,439);
+        LabelAt(g,"局部放大",24,465,15,White,true);
+        LabelAt(g,"双击滚轮中键开启或退出",122,465,13,Muted);
+        Switch(g,386,465,pref.MiddleZoom,hover==10);
+        LabelAt(g,"放大倍率",24,509,14,0xc7cddd);
+        Art.Box(g,Art.C(0x242a3a),119,491,305,36,9);
+        for(int i=0;i<Lens.Factors.Length;i++){
+            int x=119+i*61;
+            bool selected=Lens.Factors[i]==pref.Zoom;
+            if(selected)Art.Box(g,Art.C(pref.MiddleZoom?Gold:Muted),x+3,494,55,30,7);
+            LabelAt(g,Lens.Label(Lens.Factors[i]),x+30,509,14,selected?0x241a16:Muted,selected,true);
+        }
+        g.TranslateTransform(0,96);
         Art.Line(g,Art.C(0x303648),1,24,450,424,450);
         if(hotKey && saved) {
             Art.Box(g,Art.C(0x252b3a),24,473,96,28,6);
@@ -178,6 +195,8 @@ sealed class Controls:Form {
             case 1:case 8:Hide();break;
             case 2:pref.Lamps=!pref.Lamps;Desk.Refresh();SavePrefs();break;
             case 3:pref.Clicks=!pref.Clicks;Desk.Refresh();SavePrefs();break;
+            case 10:pref.MiddleZoom=!pref.MiddleZoom;Desk.Refresh();SavePrefs();break;
+            case 11:pref.Zoom=Lens.Factors[((int)(e.X/dpi)-119)/61];SavePrefs();break;
             case 7:Quit();break;
         }
     }

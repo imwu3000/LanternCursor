@@ -6,8 +6,8 @@ using System.Windows.Forms;
 
 namespace Lantern {
 class Options {
-    public int Size=100,Radius=75,Brightness=55;
-    public bool Lamps=true,Clicks=true,Enabled=true;
+    public int Size=100,Radius=75,Brightness=55,Zoom=20;
+    public bool Lamps=true,Clicks=true,Enabled=true,MiddleZoom=true;
     public static string FilePath {get{return Path.Combine(AppDomain.CurrentDomain.BaseDirectory,"灯影.ini");}}
     public void Load() {
         Radius=Math.Max(50,Math.Min(140,SystemInformation.IconSpacingSize.Width));
@@ -21,13 +21,15 @@ class Options {
                     case "Brightness": Brightness=Math.Max(0,Math.Min(100,v));break;
                     case "Lamps": Lamps=v!=0;break;
                     case "Clicks": Clicks=v!=0;break;
+                    case "MiddleZoom": MiddleZoom=v!=0;break;
+                    case "Zoom": if(Array.IndexOf(Lens.Factors,v)>=0)Zoom=v;break;
                 }
             }
         }catch(IOException){}catch(UnauthorizedAccessException){}
     }
     public bool Save() {
         try {
-            File.WriteAllLines(FilePath,new[]{"Size="+Size,"Radius="+Radius,"Brightness="+Brightness,"Lamps="+(Lamps?1:0),"Clicks="+(Clicks?1:0)});
+            File.WriteAllLines(FilePath,new[]{"Size="+Size,"Radius="+Radius,"Brightness="+Brightness,"Lamps="+(Lamps?1:0),"Clicks="+(Clicks?1:0),"MiddleZoom="+(MiddleZoom?1:0),"Zoom="+Zoom});
             return true;
         }catch(IOException){}catch(UnauthorizedAccessException){}
         return false;

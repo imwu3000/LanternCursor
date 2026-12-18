@@ -10,10 +10,12 @@ using System.Threading;
 namespace Lantern {
 static partial class Tests {
     public static void Run(string[] args) {
+        if(args[0]=="lens"){TestLens();return;}
+        if(args[0]=="middle"){TestMiddle();return;}
         if(args[0]=="live"){Live();return;}
         if(args[0]=="video"){Video();return;}
         using(var panel=new Controls(true))
-        using(var bm=Art.Canvas(448,526))
+        using(var bm=Art.Canvas(panel.ClientSize.Width,panel.ClientSize.Height))
         using(var g=Graphics.FromImage(bm)){
             panel.Render(g,1);bm.Save("build/panel.png");
         }

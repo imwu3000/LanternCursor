@@ -102,6 +102,10 @@ sealed class Desktop:IDisposable {
     readonly Queue<Win.Mouse> queue=new Queue<Win.Mouse>();
     readonly Swing swing=new Swing();
     readonly Clicks clicks=new Clicks();
+    readonly MiddleButton middle=new MiddleButton();
+    Lens lens;
+    public bool Zoomed {get;private set;}
+    public event Action LensFailed;
     readonly Layer lamp=new Layer();
     readonly Win.MouseProc proc;
     readonly Painter painter;
@@ -114,23 +118,55 @@ sealed class Desktop:IDisposable {
     public bool Working {get{return hook!=IntPtr.Zero;}}
     public Desktop(Painter art) {painter=art;pref=art.Pref;proc=OnMouse;Refresh();}
     public void Refresh() {
-        if(pref.Enabled && pref.Clicks) {
+        if(pref.Enabled && (pref.Clicks||pref.MiddleZoom)) {
             if(!Working)hook=Win.SetWindowsHookEx(14,proc,Win.GetModuleHandle(null),0);
         }else {
             if(Working)Win.UnhookWindowsHookEx(hook);
-            hook=IntPtr.Zero;queue.Clear();clicks.Reset();
+            hook=IntPtr.Zero;
+        }
+        if(!pref.Enabled||!pref.Clicks){
+            queue.Clear();clicks.Reset();
             while(active.Count>0)Retire(0);
         }
+        if(!pref.Enabled||!pref.MiddleZoom){middle.Reset();CloseLens();}
         if(!pref.Enabled||!pref.Lamps){lamp.HideLayer();swing.Reset();}
         lastDraw=-1;bounds=Rectangle.Empty;
     }
     IntPtr OnMouse(int n,IntPtr msg,IntPtr data) {
-        if(n>=0 && (msg.ToInt32()==0x201||msg.ToInt32()==0x204)) {
+        int id=msg.ToInt32();
+        if(n>=0 && pref.MiddleZoom && (id==0x207||id==0x208)){
+            var e=(Win.Mouse)Marshal.PtrToStructure(data,typeof(Win.Mouse));
+            if(middle.Handle(id,e))return new IntPtr(1);
+        }
+        if(n>=0 && (id==0x201||id==0x204)) {
+            middle.CancelPair();
+            if(!pref.Clicks)return Win.CallNextHookEx(hook,n,msg,data);
             var mouse=(Win.Mouse)Marshal.PtrToStructure(data,typeof(Win.Mouse));
             mouse.data=(uint)msg.ToInt32();
             if(queue.Count<64)queue.Enqueue(mouse);
         }
         return Win.CallNextHookEx(hook,n,msg,data);
+    }
+    void CloseLens(){
+        if(lens!=null){lens.Dispose();lens=null;}
+        Zoomed=false;lastDraw=-1;
+    }
+    void FailLens(){
+        CloseLens();
+        if(LensFailed!=null)LensFailed();
+    }
+    bool FilterLens(){
+        var exclude=new List<IntPtr>();
+        foreach(var f in active)exclude.Add(f.Surface.Handle);
+        foreach(var f in pool)exclude.Add(f.Surface.Handle);
+        return lens.Filter(exclude.ToArray());
+    }
+    public void ToggleLens(){
+        if(Zoomed){CloseLens();return;}
+        if(!pref.Enabled||!pref.MiddleZoom)return;
+        lens=new Lens();
+        if(!lens.Start()||!FilterLens()){FailLens();return;}
+        lamp.HideLayer();swing.Reset();Zoomed=true;
     }
     void Retire(int i){Flash f=active[i];active.RemoveAt(i);f.Surface.HideLayer();pool.Push(f);}
     public void AddClick(Point pt,bool right,uint ms,double t) {
@@ -145,25 +181,31 @@ sealed class Desktop:IDisposable {
     public Hit Latest {get{return active[active.Count-1].Kind;}}
     public void Tick(double t) {
         if(!pref.Enabled)return;
+        middle.Tick();
+        if(middle.Toggle){middle.Toggle=false;clicks.Reset();ToggleLens();}
         while(queue.Count>0){var m=queue.Dequeue();AddClick(m.pt,m.data==0x204,m.time,t);}
         bool raise=t>=raiseTime || (active.Count>0 && t-active[active.Count-1].Started<.14);if(raise)raiseTime=t+.5;
-        if(pref.Lamps){
+        if(pref.Lamps||Zoomed){
             var info=new Win.CursorInfo{size=Marshal.SizeOf(typeof(Win.CursorInfo))};
-            if(!Win.GetCursorInfo(ref info)||(info.flags&1)==0){lamp.HideLayer();swing.Reset();lastDraw=-1;}
+            if(!Win.GetCursorInfo(ref info)||(info.flags&1)==0){lamp.HideLayer();if(Zoomed)lens.HideLens();swing.Reset();lastDraw=-1;}
             else {
                 Point pt=info.pt;
                 if(!bounds.Contains(pt)){bounds=Screen.FromPoint(pt).Bounds;scale=Win.Scale(pt);}
-                swing.Tick(pt,t,scale);
-                bool idle=pt==previous && Math.Abs(swing.Angle)<.018 && Math.Abs(swing.Stretch)<.18;
-                if(!idle || t-lastDraw>.049 || raise) {
-                    lastDraw=t;previous=pt;
-                    int half=(int)Math.Ceiling(Math.Max(pref.Radius*1.3+34*scale,(67+pref.Size*.65)*scale));
-                    Graphics g=lamp.Begin(half);
-                    float margin=47+pref.Size*.57f;
-                    float lift=Math.Max(0,Math.Min(1,(margin+12-(bounds.Bottom-pt.Y)/scale)/36));
-                    float side=Math.Max(-1,Math.Min(1,((bounds.Right-pt.X)/scale-65)/30));
-                    painter.DrawLamp(g,half,half,(float)t,swing.Angle,swing.Stretch,scale,side,lift,(pt.X-bounds.Left)/scale,(bounds.Right-pt.X)/scale);
-                    lamp.Present(pt,1,raise);
+                if(Zoomed){
+                    if(!lens.Draw(pt,bounds,scale,pref.Zoom,raise))FailLens();
+                }else{
+                    swing.Tick(pt,t,scale);
+                    bool idle=pt==previous && Math.Abs(swing.Angle)<.018 && Math.Abs(swing.Stretch)<.18;
+                    if(!idle || t-lastDraw>.049 || raise) {
+                        lastDraw=t;previous=pt;
+                        int half=(int)Math.Ceiling(Math.Max(pref.Radius*1.3+34*scale,(67+pref.Size*.65)*scale));
+                        Graphics g=lamp.Begin(half);
+                        float margin=47+pref.Size*.57f;
+                        float lift=Math.Max(0,Math.Min(1,(margin+12-(bounds.Bottom-pt.Y)/scale)/36));
+                        float side=Math.Max(-1,Math.Min(1,((bounds.Right-pt.X)/scale-65)/30));
+                        painter.DrawLamp(g,half,half,(float)t,swing.Angle,swing.Stretch,scale,side,lift,(pt.X-bounds.Left)/scale,(bounds.Right-pt.X)/scale);
+                        lamp.Present(pt,1,raise);
+                    }
                 }
             }
         }
@@ -173,11 +215,13 @@ sealed class Desktop:IDisposable {
             int half=(int)Math.Ceiling(115*f.Scale);
             Graphics g=f.Surface.Begin(half);
             Painter.Ripple(g,f.Kind,half,half,age,f.Scale,f.Bounds,f.Origin);
-            f.Surface.Present(f.Origin,Painter.Opacity(age),raise||age==0);
+            f.Surface.Present(f.Origin,Painter.Opacity(age),raise||Zoomed||age==0);
+            if(Zoomed && age==0 && !FilterLens())FailLens();
         }
     }
     public void Dispose() {
         if(Working)Win.UnhookWindowsHookEx(hook);
+        CloseLens();
         foreach(var f in active)f.Surface.Dispose();
         foreach(var f in pool)f.Surface.Dispose();
         lamp.Dispose();
